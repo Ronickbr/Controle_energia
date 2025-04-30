@@ -155,184 +155,184 @@ if (isset($_GET['export_csv'])) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Relatórios de Consumo Energético</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <meta name="description" content="KMKZ Clan Energy - Site Oficial">
+    <meta name="theme-color" content="#1a2b4b">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="icon" href="/favicon.ico">
+    <link rel="apple-touch-icon" href="/assets/icons/icon-192x192.png">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet">
     <link href="style.css" rel="stylesheet">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 </head>
 <body>
-    <nav class="navbar navbar-expand-lg navbar-dark bg-primary">
+    <nav class="navbar navbar-expand-lg navbar-dark fixed-top shadow-sm">
         <div class="container-fluid">
-            <a class="navbar-brand" href="#">Monitor de Consumo Energético</a>
+            <a class="navbar-brand fw-bold" href="#">KMKZ Energy</a>
             <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
                 <span class="navbar-toggler-icon"></span>
             </button>
             <div class="collapse navbar-collapse" id="navbarNav">
                 <ul class="navbar-nav ms-auto">
                     <li class="nav-item"><a class="nav-link" href="index.php">Dashboard</a></li>
-                    <li class="nav-item"><a class="nav-link active" href="relatorios.php">Relatórios</a></li>
+                    <li class="nav-item"><a class="nav-link active" href="relatorio.php">Relatórios</a></li>
                     <li class="nav-item">
                         <a class="nav-link" href="#" data-bs-toggle="modal" data-bs-target="#configModal">Configurações</a>
                     </li>
-                    <li class="nav-item"><a class="nav-link" href="#">Ações</a></li>
                 </ul>
             </div>
         </div>
     </nav>
 
-    <main class="container mt-4">
-        <div class="d-flex justify-content-between align-items-center mb-4">
-            <h2>Relatórios de Consumo</h2>
-            <div class="d-flex align-items-center">
-                <a href="relatorios.php?year=<?php echo $year - 1; ?>&tab=<?php echo $activeTab; ?>" class="btn btn-outline-primary me-2">Ano Anterior</a>
-                <span class="me-2"><?php echo $year; ?></span>
-                <a href="relatorios.php?year=<?php echo $year + 1; ?>&tab=<?php echo $activeTab; ?>" class="btn btn-outline-primary <?php echo $year >= date('Y') ? 'disabled' : ''; ?>">Próximo Ano</a>
-            </div>
-        </div>
+    <div class="container mt-5 pt-4">
+        <header class="mb-4">
+            <h1 class="display-5 fw-semibold text-dark">Relatórios de Consumo Energético</h1>
 
-        <ul class="nav nav-tabs mb-4" id="myTab" role="tablist">
-            <li class="nav-item" role="presentation">
-                <a class="nav-link <?php echo $activeTab === 'monthly' ? 'active' : ''; ?>" id="monthly-tab" href="?year=<?php echo $year; ?>&tab=monthly" role="tab" aria-controls="monthly" aria-selected="<?php echo $activeTab === 'monthly' ? 'true' : 'false'; ?>">Consumo Mensal</a>
-            </li>
-            <li class="nav-item" role="presentation">
-                <a class="nav-link <?php echo $activeTab === 'weekly' ? 'active' : ''; ?>" id="weekly-tab" href="?year=<?php echo $year; ?>&tab=weekly" role="tab" aria-controls="weekly" aria-selected="<?php echo $activeTab === 'weekly' ? 'true' : 'false'; ?>">Padrões por Dia</a>
-            </li>
-            <li class="nav-item" role="presentation">
-                <a class="nav-link <?php echo $activeTab === 'distribution' ? 'active' : ''; ?>" id="distribution-tab" href="?year=<?php echo $year; ?>&tab=distribution" role="tab" aria-controls="distribution" aria-selected="<?php echo $activeTab === 'distribution' ? 'true' : 'false'; ?>">Distribuição</a>
-            </li>
-        </ul>
-
-        <div class="tab-content" id="myTabContent">
-            <!-- Aba Consumo Mensal -->
-            <div class="tab-pane fade <?php echo $activeTab === 'monthly' ? 'show active' : ''; ?>" id="monthly" role="tabpanel" aria-labelledby="monthly-tab">
-                <div class="card">
-                    <div class="card-header">
-                        <h5 class="card-title">Consumo Mensal</h5>
-                        <p class="card-text">Visualização do consumo de energia ao longo dos meses do ano <?php echo $year; ?></p>
-                        <a href="relatorios.php?year=<?php echo $year; ?>&export_csv=1" class="btn btn-outline-primary mt-2">Exportar CSV</a>
-                    </div>
-                    <div class="card-body">
-                        <canvas id="monthlyConsumptionChart" style="max-height: 400px;"></canvas>
-                    </div>
-                </div>
-
-                <div class="row mt-4">
-                    <div class="col-md-6 mb-4">
-                        <div class="card">
-                            <div class="card-header">
-                                <h5 class="card-title">Média Diária por Mês</h5>
-                                <p class="card-text">Consumo médio diário em cada mês</p>
-                            </div>
-                            <div class="card-body">
-                                <canvas id="averageDailyChart" style="max-height: 300px;"></canvas>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="col-md-6 mb-4">
-                        <div class="card">
-                            <div class="card-header">
-                                <h5 class="card-title">Custo Mensal</h5>
-                                <p class="card-text">Custo estimado de energia por mês</p>
-                            </div>
-                            <div class="card-body">
-                                <canvas id="monthlyCostChart" style="max-height: 300px;"></canvas>
-                            </div>
-                        </div>
-                    </div>
+            <div class="d-flex justify-content-between align-items-center mb-4">
+                <h2>Relatórios de Consumo</h2>
+                <div class="d-flex align-items-center">
+                    <a href="relatorio.php?year=<?php echo $year - 1; ?>&tab=<?php echo $activeTab; ?>" class="btn btn-outline-primary me-2">Ano Anterior</a>
+                    <span class="me-2"><?php echo $year; ?></span>
+                    <a href="relatorio.php?year=<?php echo $year + 1; ?>&tab=<?php echo $activeTab; ?>" class="btn btn-outline-primary <?php echo $year >= date('Y') ? 'disabled' : ''; ?>">Próximo Ano</a>
                 </div>
             </div>
 
-            <!-- Aba Padrões por Dia da Semana -->
-            <div class="tab-pane fade <?php echo $activeTab === 'weekly' ? 'show active' : ''; ?>" id="weekly" role="tabpanel" aria-labelledby="weekly-tab">
-                <div class="card">
-                    <div class="card-header">
-                        <h5 class="card-title">Padrões de Consumo por Dia da Semana</h5>
-                        <p class="card-text">Análise do consumo médio por dia da semana</p>
-                    </div>
-                    <div class="card-body">
-                        <canvas id="dayOfWeekChart" style="max-height: 400px;"></canvas>
-                    </div>
-                </div>
+            <ul class="nav nav-tabs mb-4" id="myTab" role="tablist">
+                <li class="nav-item" role="presentation">
+                    <a class="nav-link <?php echo $activeTab === 'monthly' ? 'active' : ''; ?>" id="monthly-tab" href="?year=<?php echo $year; ?>&tab=monthly" role="tab" aria-controls="monthly" aria-selected="<?php echo $activeTab === 'monthly' ? 'true' : 'false'; ?>">Consumo Mensal</a>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <a class="nav-link <?php echo $activeTab === 'weekly' ? 'active' : ''; ?>" id="weekly-tab" href="?year=<?php echo $year; ?>&tab=weekly" role="tab" aria-controls="weekly" aria-selected="<?php echo $activeTab === 'weekly' ? 'true' : 'false'; ?>">Padrões por Dia</a>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <a class="nav-link <?php echo $activeTab === 'distribution' ? 'active' : ''; ?>" id="distribution-tab" href="?year=<?php echo $year; ?>&tab=distribution" role="tab" aria-controls="distribution" aria-selected="<?php echo $activeTab === 'distribution' ? 'true' : 'false'; ?>">Distribuição</a>
+                </li>
+            </ul>
 
-                <div class="card mt-4">
-                    <div class="card-header">
-                        <h5 class="card-title">Insights sobre Padrões</h5>
-                        <p class="card-text">Análise de padrões de consumo baseados nos dias da semana</p>
-                    </div>
-                    <div class="card-body">
-                        <p class="mb-4">
-                            A análise dos padrões de consumo por dia da semana pode ajudar a identificar quando
-                            o uso de energia é mais elevado, permitindo otimizar comportamentos e reduzir custos.
-                        </p>
-
-                        <div class="alert alert-info" role="alert">
-                            <h6 class="alert-heading">Dicas para Reduzir o Consumo:</h6>
-                            <ul class="mb-0">
-                                <li>Identifique os dias com maior consumo e tente encontrar causas específicas</li>
-                                <li>Programe o uso de aparelhos de alta potência para dias/horários com tarifas reduzidas</li>
-                                <li>Avalie a possibilidade de adotar tarifa branca se seus padrões concentram uso nos fins de semana</li>
-                                <li>Verifique se o alto consumo em determinados dias coincide com atividades específicas</li>
-                            </ul>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Aba Distribuição de Consumo -->
-            <div class="tab-pane fade <?php echo $activeTab === 'distribution' ? 'show active' : ''; ?>" id="distribution" role="tabpanel" aria-labelledby="distribution-tab">
-                <div class="row">
-                    <div class="col-md-6 mb-4">
-                        <div class="card">
-                            <div class="card-header">
-                                <h5 class="card-title">Distribuição de Consumo</h5>
-                                <p class="card-text">Classificação por faixas de consumo diário</p>
-                            </div>
-                            <div class="card-body">
-                                <canvas id="distributionChart" style="max-height: 300px;"></canvas>
+            <div class="tab-content" id="myTabContent">
+                <!-- Aba Consumo Mensal -->
+                <div class="tab-pane fade <?php echo $activeTab === 'monthly' ? 'show active' : ''; ?>" id="monthly" role="tabpanel" aria-labelledby="monthly-tab">
+                    <div class="card shadow-sm border-0 mb-5">
+                        <div class="card-body">
+                            <h5 class="card-title fw-semibold">Consumo Mensal</h5>
+                            <p class="text-muted mb-3">Visualização do consumo de energia ao longo dos meses do ano <?php echo $year; ?></p>
+                            <a href="relatorio.php?year=<?php echo $year; ?>&export_csv=1" class="btn btn-outline-primary">Exportar CSV</a>
+                            <div class="mt-4">
+                                <canvas id="monthlyConsumptionChart" style="max-height: 400px;"></canvas>
                             </div>
                         </div>
                     </div>
 
-                    <div class="col-md-6 mb-4">
-                        <div class="card">
-                            <div class="card-header">
-                                <h5 class="card-title">Análise de Distribuição</h5>
-                                <p class="card-text">Interpretação das faixas de consumo</p>
+                    <div class="row g-4 mb-5">
+                        <div class="col-md-6">
+                            <div class="card shadow-sm border-0">
+                                <div class="card-body">
+                                    <h5 class="card-title fw-semibold">Média Diária por Mês</h5>
+                                    <p class="text-muted mb-3">Consumo médio diário em cada mês</p>
+                                    <canvas id="averageDailyChart" style="max-height: 300px;"></canvas>
+                                </div>
                             </div>
-                            <div class="card-body">
-                                <p class="mb-4">
-                                    A distribuição do consumo diário nos mostra como está a variação do seu uso de energia:
-                                </p>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="card shadow-sm border-0">
+                                <div class="card-body">
+                                    <h5 class="card-title fw-semibold">Custo Mensal</h5>
+                                    <p class="text-muted mb-3">Custo estimado de energia por mês</p>
+                                    <canvas id="monthlyCostChart" style="max-height: 300px;"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
 
-                                <ul class="list-unstyled mb-4">
-                                    <li class="mb-2">
-                                        <span class="d-inline-block me-2" style="width: 12px; height: 12px; border-radius: 50%; background-color: #4ade80;"></span>
-                                        0-5 kWh: Consumo muito baixo (eficiente/ausência)
-                                    </li>
-                                    <li class="mb-2">
-                                        <span class="d-inline-block me-2" style="width: 12px; height: 12px; border-radius: 50%; background-color: #a3e635;"></span>
-                                        5-10 kWh: Consumo baixo a moderado
-                                    </li>
-                                    <li class="mb-2">
-                                        <span class="d-inline-block me-2" style="width: 12px; height: 12px; border-radius: 50%; background-color: #facc15;"></span>
-                                        10-15 kWh: Consumo médio
-                                    </li>
-                                    <li class="mb-2">
-                                        <span class="d-inline-block me-2" style="width: 12px; height: 12px; border-radius: 50%; background-color: #fb923c;"></span>
-                                        15-20 kWh: Consumo alto
-                                    </li>
-                                    <li class="mb-2">
-                                        <span class="d-inline-block me-2" style="width: 12px; height: 12px; border-radius: 50%; background-color: #f87171;"></span>
-                                        20+ kWh: Consumo muito alto (investigar causas)
-                                    </li>
+                <!-- Aba Padrões por Dia da Semana -->
+                <div class="tab-pane fade <?php echo $activeTab === 'weekly' ? 'show active' : ''; ?>" id="weekly" role="tabpanel" aria-labelledby="weekly-tab">
+                    <div class="card shadow-sm border-0 mb-5">
+                        <div class="card-body">
+                            <h5 class="card-title fw-semibold">Padrões de Consumo por Dia da Semana</h5>
+                            <p class="text-muted mb-3">Análise do consumo médio por dia da semana</p>
+                            <canvas id="dayOfWeekChart" style="max-height: 400px;"></canvas>
+                        </div>
+                    </div>
+
+                    <div class="card shadow-sm border-0">
+                        <div class="card-body">
+                            <h5 class="card-title fw-semibold">Insights sobre Padrões</h5>
+                            <p class="text-muted mb-3">Análise de padrões de consumo baseados nos dias da semana</p>
+                            <p class="mb-4">
+                                A análise dos padrões de consumo por dia da semana pode ajudar a identificar quando
+                                o uso de energia é mais elevado, permitindo otimizar comportamentos e reduzir custos.
+                            </p>
+
+                            <div class="alert alert-info" role="alert">
+                                <h6 class="alert-heading">Dicas para Reduzir o Consumo:</h6>
+                                <ul class="mb-0">
+                                    <li>Identifique os dias com maior consumo e tente encontrar causas específicas</li>
+                                    <li>Programe o uso de aparelhos de alta potência para dias/horários com tarifas reduzidas</li>
+                                    <li>Avalie a possibilidade de adotar tarifa branca se seus padrões concentram uso nos fins de semana</li>
+                                    <li>Verifique se o alto consumo em determinados dias coincide com atividades específicas</li>
                                 </ul>
+                            </div>
+                        </div>
+                    </div>
+                </div>
 
-                                <div class="alert alert-warning" role="alert">
-                                    <h6 class="alert-heading">Dica de Economia:</h6>
-                                    <p class="mb-0">
-                                        Se sua distribuição mostra muitos dias com consumo acima de 15 kWh,
-                                        considere uma avaliação dos aparelhos de maior potência ou possíveis
-                                        perdas de energia na instalação.
+                <!-- Aba Distribuição de Consumo -->
+                <div class="tab-pane fade <?php echo $activeTab === 'distribution' ? 'show active' : ''; ?>" id="distribution" role="tabpanel" aria-labelledby="distribution-tab">
+                    <div class="row g-4">
+                        <div class="col-md-6">
+                            <div class="card shadow-sm border-0">
+                                <div class="card-body">
+                                    <h5 class="card-title fw-semibold">Distribuição de Consumo</h5>
+                                    <p class="text-muted mb-3">Classificação por faixas de consumo diário</p>
+                                    <canvas id="distributionChart" style="max-height: 300px;"></canvas>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-md-6">
+                            <div class="card shadow-sm border-0">
+                                <div class="card-body">
+                                    <h5 class="card-title fw-semibold">Análise de Distribuição</h5>
+                                    <p class="text-muted mb-3">Interpretação das faixas de consumo</p>
+                                    <p class="mb-4">
+                                        A distribuição do consumo diário nos mostra como está a variação do seu uso de energia:
                                     </p>
+
+                                    <ul class="list-unstyled mb-4">
+                                        <li class="mb-2">
+                                            <span class="d-inline-block me-2" style="width: 12px; height: 12px; border-radius: 50%; background-color: #4ade80;"></span>
+                                            0-5 kWh: Consumo muito baixo (eficiente/ausência)
+                                        </li>
+                                        <li class="mb-2">
+                                            <span class="d-inline-block me-2" style="width: 12px; height: 12px; border-radius: 50%; background-color: #a3e635;"></span>
+                                            5-10 kWh: Consumo baixo a moderado
+                                        </li>
+                                        <li class="mb-2">
+                                            <span class="d-inline-block me-2" style="width: 12px; height: 12px; border-radius: 50%; background-color: #facc15;"></span>
+                                            10-15 kWh: Consumo médio
+                                        </li>
+                                        <li class="mb-2">
+                                            <span class="d-inline-block me-2" style="width: 12px; height: 12px; border-radius: 50%; background-color: #fb923c;"></span>
+                                            15-20 kWh: Consumo alto
+                                        </li>
+                                        <li class="mb-2">
+                                            <span class="d-inline-block me-2" style="width: 12px; height: 12px; border-radius: 50%; background-color: #f87171;"></span>
+                                            20+ kWh: Consumo muito alto (investigar causas)
+                                        </li>
+                                    </ul>
+
+                                    <div class="alert alert-warning" role="alert">
+                                        <h6 class="alert-heading">Dica de Economia:</h6>
+                                        <p class="mb-0">
+                                            Se sua distribuição mostra muitos dias com consumo acima de 15 kWh,
+                                            considere uma avaliação dos aparelhos de maior potência ou possíveis
+                                            perdas de energia na instalação.
+                                        </p>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -340,15 +340,44 @@ if (isset($_GET['export_csv'])) {
                 </div>
             </div>
         </div>
-    </main>
 
-    <footer class="bg-primary text-white py-4">
+        <!-- Modal de Configurações -->
+        <div class="modal fade" id="configModal" tabindex="-1" aria-labelledby="configModalLabel" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title fw-semibold" id="configModalLabel">Configurações</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <form id="configForm" method="POST" action="index.php" novalidate>
+                            <div class="mb-3">
+                                <label for="tarifa_kwh" class="form-label">Tarifa por kWh (R$)</label>
+                                <input type="number" step="0.01" class="form-control" id="tarifa_kwh" name="tarifa_kwh" 
+                                       value="<?php echo $tarifa_kwh; ?>" required aria-describedby="tarifaError">
+                                <div id="tarifaError" class="invalid-feedback"></div>
+                            </div>
+                            <div class="mb-3">
+                                <label for="orcamento_mensal" class="form-label">Orçamento Mensal (R$)</label>
+                                <input type="number" step="0.01" class="form-control" id="orcamento_mensal" name="orcamento_mensal" 
+                                       value="<?php echo isset($orcamento_mensal) ? $orcamento_mensal : 280.00; ?>" required aria-describedby="orcamentoError">
+                                <div id="orcamentoError" class="invalid-feedback"></div>
+                            </div>
+                            <button type="submit" class="btn btn-primary w-100">Salvar Configurações</button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <footer class="bg-primary text-white py-4 mt-5">
         <div class="container text-center">
             <p>© <?php echo date('Y'); ?> Monitor de Consumo Energético. Todos os direitos reservados.</p>
         </div>
     </footer>
 
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz" crossorigin="anonymous"></script>
     <script>
         // Dados para os gráficos
         const monthlyData = <?php echo json_encode($monthlyData); ?>;
@@ -363,7 +392,7 @@ if (isset($_GET['export_csv'])) {
                 datasets: [{
                     label: 'Consumo Total (kWh)',
                     data: monthlyData.map(item => item.totalConsumption),
-                    backgroundColor: '#007bff'
+                    backgroundColor: '#3b82f6'
                 }]
             },
             options: {
@@ -389,7 +418,7 @@ if (isset($_GET['export_csv'])) {
                 datasets: [{
                     label: 'Média Diária (kWh)',
                     data: monthlyData.map(item => item.averageDaily),
-                    borderColor: '#007bff',
+                    borderColor: '#3b82f6',
                     fill: false
                 }]
             },
@@ -412,7 +441,7 @@ if (isset($_GET['export_csv'])) {
                 datasets: [{
                     label: 'Custo (R$)',
                     data: monthlyData.map(item => item.totalCost),
-                    backgroundColor: '#007bff'
+                    backgroundColor: '#3b82f6'
                 }]
             },
             options: {
@@ -434,7 +463,7 @@ if (isset($_GET['export_csv'])) {
                 datasets: [{
                     label: 'Consumo Médio (kWh)',
                     data: dayOfWeekData.map(item => item.consumption),
-                    backgroundColor: '#007bff'
+                    backgroundColor: '#3b82f6'
                 }]
             },
             options: {
