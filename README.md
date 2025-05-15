@@ -123,13 +123,9 @@ Contribuições para o projeto são bem-vindas. Por favor, siga estas diretrizes
 
 ## Licença
 
-\[Especifique a Licença - ex: Licença MIT]
+\GPL (v2 ou v3)
 
 ## Agradecimentos
 
-* \[Quaisquer bibliotecas ou frameworks que você deseja reconhecer]
-* \[Pessoas que contribuíram para o projeto]
+* A minha esposa que achou que seria uma boa ideia.
 
----
-
-**Nota:** Este README fornece uma visão geral abrangente do seu projeto. Lembre-se de personalizá-lo ainda mais com detalhes específicos relevantes para sua implementação, como detalhes do esquema do banco de dados, instruções de configuração específicas para seu ambiente e qualquer outra informação específica do projeto.
