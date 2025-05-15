@@ -6,8 +6,12 @@ include 'config.php';
 $year = isset($_GET['year']) ? intval($_GET['year']) : date('Y');
 $activeTab = isset($_GET['tab']) ? $_GET['tab'] : 'monthly';
 
-// Buscar leituras do ano selecionado
-$stmt = $pdo->prepare("SELECT id, leitura_kwh, data_leitura FROM leituras WHERE YEAR(data_leitura) = ? ORDER BY data_leitura ASC");
+// Buscar leituras do ano selecionado com notas (para verificar trocas de relógio)
+$stmt = $pdo->prepare("SELECT l.id, l.leitura_kwh, l.data_leitura, n.nota 
+FROM leituras l 
+LEFT JOIN notas n ON n.leitura_id = l.id 
+WHERE YEAR(l.data_leitura) = ? 
+ORDER BY l.data_leitura ASC, l.id ASC");
 $stmt->execute([$year]);
 $leituras_db = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
