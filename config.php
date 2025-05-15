@@ -1,8 +1,8 @@
 <?php
 $host = 'localhost';
-$dbname = 'kmkzclan_energy';
-$username = 'kmkzclan_energy'; // Altere para seu usuário
-$password = 'energy@1103'; // Altere para sua senha
+$dbname = 'energy';
+$username = 'energy'; // Altere para seu usuário
+$password = 'energy@123'; // Altere para sua senha
 
 try {
     $pdo = new PDO("mysql:host=$host;dbname=$dbname", $username, $password);
