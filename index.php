@@ -20,62 +20,58 @@ function obterDadosCompletosConsumoParaGrafico($pdo) {
             l.leitura_kwh, 
             l.data_leitura,
             n.nota,
-            LAG(l.leitura_kwh) OVER (ORDER BY l.data_leitura ASC, l.id ASC) as leitura_anterior
+            (SELECT l2.leitura_kwh 
+             FROM leituras l2 
+             WHERE l2.data_leitura < l.data_leitura 
+             ORDER BY l2.data_leitura DESC, l2.id DESC 
+             LIMIT 1) as leitura_anterior
         FROM leituras l
         LEFT JOIN notas n ON n.leitura_id = l.id
         ORDER BY l.data_leitura ASC, l.id ASC
-    "; // Ordenar também por ID para garantir consistência se houver múltiplas leituras no mesmo dia
+    ";
 
     try {
         $stmt = $pdo->query($query);
         $leituras_db = $stmt->fetchAll(PDO::FETCH_ASSOC);
     } catch (PDOException $e) {
         error_log("Erro na query de leituras para gráfico: " . $e->getMessage());
-        return []; // Retorna array vazio em caso de erro
+        return [];
     }
 
     $consumo_diario_grafico = [];
-    $leituras_completas_tabela = []; // Para a tabela, pode ter uma lógica de filtro diferente
+    $leituras_completas_tabela = [];
 
     foreach ($leituras_db as $leitura_item) {
         $consumo = null;
         if ($leitura_item['leitura_anterior'] !== null) {
-            // Considerar troca de relógio (se a leitura atual for menor que a anterior)
-            // A nota "[TROCA DE RELÓGIO]" é um indicador.
-            // Se for troca, o consumo do dia é a própria leitura atual (assumindo que o relógio zerou e essa é a primeira leitura do novo)
-            // OU, se a leitura for menor e NÃO for troca, é um erro de entrada e o consumo deve ser 0 ou ignorado.
             $is_troca_relogio = stripos($leitura_item['nota'] ?? '', 'troca de relógio') !== false;
 
             if ($leitura_item['leitura_kwh'] < $leitura_item['leitura_anterior'] && $is_troca_relogio) {
-                // Se é troca de relógio e a leitura é menor, o consumo do "dia" (ou período desde a última leitura)
-                // é a própria leitura atual, assumindo que o relógio foi zerado.
-                // Esta é uma simplificação; o ideal seria ter uma leitura "zero" no momento da troca.
                 $consumo = (int)$leitura_item['leitura_kwh'];
             } else if ($leitura_item['leitura_kwh'] >= $leitura_item['leitura_anterior']) {
                 $consumo = (int)round($leitura_item['leitura_kwh'] - $leitura_item['leitura_anterior']);
             } else {
-                // Leitura menor que anterior e não é troca de relógio - provável erro de entrada.
-                // Consumo é 0 para não poluir o gráfico com valores negativos ou incorretos.
-                $consumo = 0; 
+                $consumo = 0;
             }
-            
-            $consumo = $consumo >= 0 ? $consumo : 0; // Garante não negativo
 
-            if ($consumo > 0) { // Apenas adicionar ao array do gráfico se houver consumo
-               $consumo_diario_grafico[] = [
+            $consumo = $consumo >= 0 ? $consumo : 0;
+
+            if ($consumo > 0) {
+                $consumo_diario_grafico[] = [
                     'data_leitura' => $leitura_item['data_leitura'],
                     'consumo' => $consumo
                 ];
             }
         }
-        // Para a tabela, mantemos a informação de consumo, mesmo que seja 0 ou N/A
         $leitura_item_tabela = $leitura_item;
-        $leitura_item_tabela['consumo_calculado_dia'] = $consumo; // Adiciona o consumo calculado para a tabela
+        $leitura_item_tabela['consumo_calculado_dia'] = $consumo;
         $leituras_completas_tabela[] = $leitura_item_tabela;
     }
-    
-    // Retornar ambos: dados brutos para o gráfico (JS fará agregação) e dados para tabela
-    return ['consumo_diario_para_grafico_global' => $consumo_diario_grafico, 'leituras_para_tabela' => $leituras_completas_tabela];
+
+    return [
+        'consumo_diario_para_grafico_global' => $consumo_diario_grafico,
+        'leituras_para_tabela' => $leituras_completas_tabela
+    ];
 }
 
 
