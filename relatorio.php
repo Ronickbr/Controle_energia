@@ -1,4 +1,5 @@
 <?php
+// Conteúdo PHP existente de relatorio.php ...
 include 'config.php';
 
 // Filtro de ano
@@ -8,179 +9,196 @@ $activeTab = isset($_GET['tab']) ? $_GET['tab'] : 'monthly';
 // Buscar leituras do ano selecionado
 $stmt = $pdo->prepare("SELECT id, leitura_kwh, data_leitura FROM leituras WHERE YEAR(data_leitura) = ? ORDER BY data_leitura ASC");
 $stmt->execute([$year]);
-$leituras = $stmt->fetchAll(PDO::FETCH_ASSOC);
+$leituras_db = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
 // Agregar leituras por dia (pegar a última leitura do dia)
 $dailyReadings = [];
-foreach ($leituras as $leitura) {
-    $date = date('Y-m-d', strtotime($leitura['data_leitura']));
-    if (!isset($dailyReadings[$date]) || $leitura['data_leitura'] > $dailyReadings[$date]['data_leitura']) {
-        $dailyReadings[$date] = $leitura;
+foreach ($leituras_db as $leitura_item) {
+    $date = date('Y-m-d', strtotime($leitura_item['data_leitura']));
+    // Pega a última leitura do dia, ou a de maior ID se houver múltiplas no mesmo timestamp (improvável com DATE)
+    if (!isset($dailyReadings[$date]) || strtotime($leitura_item['data_leitura']) >= strtotime($dailyReadings[$date]['data_leitura'])) {
+         if (isset($dailyReadings[$date]) && strtotime($leitura_item['data_leitura']) == strtotime($dailyReadings[$date]['data_leitura']) && $leitura_item['id'] < $dailyReadings[$date]['id']) {
+            // Mantém a leitura com ID maior se as datas forem idênticas
+        } else {
+            $dailyReadings[$date] = $leitura_item;
+        }
     }
 }
-$leituras = array_values($dailyReadings);
+$leituras_processadas = array_values($dailyReadings); // Agora $leituras_processadas contém uma leitura por dia
 
 // Processar dados mensais
 $monthlyData = array_fill(0, 12, [
-    'month' => 0,
+    'monthName' => '', // Adicionado para nome do mês
     'totalConsumption' => 0,
     'averageDaily' => 0,
-    'totalCost' => 0
+    'totalCost' => 0,
+    'daysWithReadings' => 0 // Para calcular média diária corretamente
 ]);
+$monthNames = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 
-$readingsByMonth = array_fill(0, 12, []);
-foreach ($leituras as $leitura) {
-    $month = (int)date('n', strtotime($leitura['data_leitura'])) - 1;
-    $readingsByMonth[$month][] = $leitura;
-}
 
 // Buscar tarifa para calcular custo
 $stmt_config = $pdo->query("SELECT tarifa_kwh FROM configuracoes ORDER BY id DESC LIMIT 1");
 $config = $stmt_config->fetch(PDO::FETCH_ASSOC);
 $tarifa_kwh = $config['tarifa_kwh'] ?? 1.10;
 
-foreach ($readingsByMonth as $month => $monthReadings) {
-    $monthlyData[$month]['month'] = $month;
-    if (count($monthReadings) > 1) {
-        $totalConsumption = 0;
-        $days = count($monthReadings);
-        for ($i = 1; $i < $days; $i++) {
-            $consumption = $monthReadings[$i]['leitura_kwh'] - $monthReadings[$i - 1]['leitura_kwh'];
-            if ($consumption > 0) {
-                $totalConsumption += $consumption;
-            }
+
+// Inicializar dados mensais com nomes
+for ($m = 0; $m < 12; $m++) {
+    $monthlyData[$m]['monthName'] = $monthNames[$m];
+}
+
+$consumo_diario_relatorio = [];
+// Primeiro, calcular o consumo diário com base nas leituras diárias agregadas
+for ($i = 0; $i < count($leituras_processadas); $i++) {
+    if ($i > 0) {
+        // Verifica se a data da leitura atual é posterior à data da leitura anterior
+        // E se a leitura atual é maior que a anterior (evitando problemas com trocas de relógio não marcadas ou leituras erradas)
+        if (strtotime($leituras_processadas[$i]['data_leitura']) > strtotime($leituras_processadas[$i-1]['data_leitura']) &&
+            $leituras_processadas[$i]['leitura_kwh'] >= $leituras_processadas[$i-1]['leitura_kwh']) {
+            
+            $consumo = (int)round($leituras_processadas[$i]['leitura_kwh'] - $leituras_processadas[$i-1]['leitura_kwh']);
+            $consumo_diario_relatorio[] = [
+                'data_leitura' => $leituras_processadas[$i]['data_leitura'],
+                'consumo' => $consumo >= 0 ? $consumo : 0 // Garante não negativo
+            ];
+        } else if (strpos(strtolower($leituras_processadas[$i]['nota'] ?? ''), 'troca de relógio') !== false && $i > 0) {
+            // Se for troca de relógio, o consumo do dia da troca é a própria leitura (se for o início do novo relógio)
+            // Esta lógica pode precisar de ajuste fino. Por ora, consideramos a leitura como consumo do dia.
+             $consumo_diario_relatorio[] = [
+                'data_leitura' => $leituras_processadas[$i]['data_leitura'],
+                'consumo' => (int)$leituras_processadas[$i]['leitura_kwh']
+            ];
         }
-        $firstDay = new DateTime($monthReadings[0]['data_leitura']);
-        $lastDay = new DateTime($monthReadings[$days - 1]['data_leitura']);
-        $interval = $firstDay->diff($lastDay);
-        $daysInPeriod = $interval->days + 1; // +1 para incluir o último dia
-        $monthlyData[$month]['totalConsumption'] = $totalConsumption;
-        $monthlyData[$month]['averageDaily'] = $daysInPeriod > 0 ? $totalConsumption / $daysInPeriod : 0;
-        $monthlyData[$month]['totalCost'] = $totalConsumption * $tarifa_kwh;
+        // Se não, o consumo não pode ser determinado confiavelmente para este par.
     }
 }
+
+
+// Agora agregar o consumo diário por mês
+foreach ($consumo_diario_relatorio as $consumo_dia) {
+    $month_index = (int)date('n', strtotime($consumo_dia['data_leitura'])) - 1;
+    if ($consumo_dia['consumo'] > 0) { // Apenas considera dias com consumo positivo
+        $monthlyData[$month_index]['totalConsumption'] += $consumo_dia['consumo'];
+        $monthlyData[$month_index]['daysWithReadings'] += 1;
+    }
+}
+
+// Calcular média diária e custo total
+foreach ($monthlyData as $m_idx => &$data) { // Usar referência para modificar o array
+    if ($data['daysWithReadings'] > 0) {
+        $data['averageDaily'] = $data['totalConsumption'] / $data['daysWithReadings'];
+    }
+    $data['totalCost'] = $data['totalConsumption'] * $tarifa_kwh;
+}
+unset($data); // Destruir referência
+
 
 // Processar dados para padrões por dia da semana
-$dayOfWeekData = array_fill(0, 7, [
-    'day' => 0,
-    'dayName' => '',
-    'consumption' => 0,
-    'count' => 0
-]);
-
+$dayOfWeekData = array_fill(0, 7, ['dayName' => '', 'totalConsumption' => 0, 'count' => 0, 'averageConsumption' => 0]);
 $dayNames = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
-$processedReadings = [];
-for ($i = 0; $i < count($leituras); $i++) {
-    if ($i > 0) {
-        $consumption = $leituras[$i]['leitura_kwh'] - $leituras[$i - 1]['leitura_kwh'];
-        $processedReadings[] = [
-            'data_leitura' => $leituras[$i]['data_leitura'],
-            'consumption' => $consumption > 0 ? $consumption : 0
-        ];
-    } else {
-        $processedReadings[] = [
-            'data_leitura' => $leituras[$i]['data_leitura'],
-            'consumption' => 0
-        ];
-    }
+
+foreach ($dayNames as $idx => $name) {
+    $dayOfWeekData[$idx]['dayName'] = $name;
 }
 
-foreach ($processedReadings as $reading) {
-    if ($reading['consumption'] > 0) {
-        $dayOfWeek = (int)date('w', strtotime($reading['data_leitura']));
-        $dayOfWeekData[$dayOfWeek]['day'] = $dayOfWeek;
-        $dayOfWeekData[$dayOfWeek]['dayName'] = $dayNames[$dayOfWeek];
-        $dayOfWeekData[$dayOfWeek]['consumption'] += $reading['consumption'];
-        $dayOfWeekData[$dayOfWeek]['count'] += 1;
+foreach ($consumo_diario_relatorio as $reading) {
+    if ($reading['consumo'] > 0) {
+        $dayOfWeek = (int)date('w', strtotime($reading['data_leitura'])); // 0 (Dom) a 6 (Sáb)
+        $dayOfWeekData[$dayOfWeek]['totalConsumption'] += $reading['consumo'];
+        $dayOfWeekData[$dayOfWeek]['count']++;
     }
 }
 
 foreach ($dayOfWeekData as &$day) {
     if ($day['count'] > 0) {
-        $day['consumption'] = $day['consumption'] / $day['count'];
+        $day['averageConsumption'] = $day['totalConsumption'] / $day['count'];
     }
-    $day['dayName'] = $dayNames[$day['day']];
 }
 unset($day);
 
 // Processar dados para distribuição de consumo
 $distributionData = [
-    ['name' => '0-5 kWh', 'value' => 0, 'color' => '#4ade80'],
-    ['name' => '5-10 kWh', 'value' => 0, 'color' => '#a3e635'],
-    ['name' => '10-15 kWh', 'value' => 0, 'color' => '#facc15'],
-    ['name' => '15-20 kWh', 'value' => 0, 'color' => '#fb923c'],
-    ['name' => '20+ kWh', 'value' => 0, 'color' => '#f87171']
+    ['name' => '0-5 kWh', 'value' => 0, 'color' => '#4ADE80'],    // green-400
+    ['name' => '6-10 kWh', 'value' => 0, 'color' => '#A3E635'],   // lime-400
+    ['name' => '11-15 kWh', 'value' => 0, 'color' => '#FACC15'],  // yellow-400
+    ['name' => '16-20 kWh', 'value' => 0, 'color' => '#FB923C'],  // orange-400
+    ['name' => '20+ kWh', 'value' => 0, 'color' => '#F87171']     // red-400
 ];
 
-foreach ($processedReadings as $reading) {
-    $consumption = $reading['consumption'];
+foreach ($consumo_diario_relatorio as $reading) {
+    $consumption = $reading['consumo'];
     if ($consumption > 0) {
-        if ($consumption <= 5) {
-            $distributionData[0]['value'] += 1;
-        } elseif ($consumption <= 10) {
-            $distributionData[1]['value'] += 1;
-        } elseif ($consumption <= 15) {
-            $distributionData[2]['value'] += 1;
-        } elseif ($consumption <= 20) {
-            $distributionData[3]['value'] += 1;
-        } else {
-            $distributionData[4]['value'] += 1;
-        }
+        if ($consumption <= 5) $distributionData[0]['value']++;
+        elseif ($consumption <= 10) $distributionData[1]['value']++;
+        elseif ($consumption <= 15) $distributionData[2]['value']++;
+        elseif ($consumption <= 20) $distributionData[3]['value']++;
+        else $distributionData[4]['value']++;
     }
 }
 
+
 // Lógica para exportar CSV
 if (isset($_GET['export_csv'])) {
-    header('Content-Type: text/csv');
-    header('Content-Disposition: attachment; filename="relatorio_anual_' . $year . '.csv"');
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="relatorio_consumo_anual_' . $year . '.csv"');
     $output = fopen('php://output', 'w');
+    // Adicionar BOM para UTF-8 no Excel
+    fwrite($output, "\xEF\xBB\xBF");
+
     fputcsv($output, ['Mês', 'Consumo Total (kWh)', 'Média Diária (kWh)', 'Custo Total (R$)']);
-    $monthNames = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
-    foreach ($monthlyData as $index => $data) {
+    foreach ($monthlyData as $data) {
         fputcsv($output, [
-            $monthNames[$index],
-            number_format($data['totalConsumption'], 1),
-            number_format($data['averageDaily'], 1),
-            number_format($data['totalCost'], 2)
+            $data['monthName'],
+            number_format($data['totalConsumption'], 1, ',', '.'),
+            number_format($data['averageDaily'], 1, ',', '.'),
+            number_format($data['totalCost'], 2, ',', '.')
         ]);
     }
     fclose($output);
     exit;
 }
 ?>
-
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Relatórios de Consumo Energético</title>
-    <meta name="description" content="KMKZ Clan Energy - Site Oficial">
-    <meta name="theme-color" content="#1a2b4b">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black">
-    <link rel="manifest" href="/manifest.json">
-    <link rel="icon" href="/favicon.ico">
-    <link rel="apple-touch-icon" href="/assets/icons/icon-192x192.png">
+    <title>KMKZ Energy - Relatórios</title>
+    <meta name="description" content="KMKZ Clan Energy - Relatórios de consumo de energia.">
+    <meta name="theme-color" content="#2563EB"> <link rel="icon" href="/favicon.ico"> 
+    <link rel="apple-touch-icon" href="/assets/icons/icon-192x192.png"> 
+    <link rel="manifest" href="/manifest.json"> 
+
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
     <link href="style.css" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 </head>
 <body>
-    <nav class="navbar navbar-expand-lg navbar-dark fixed-top shadow-sm">
+    <nav class="navbar navbar-expand-lg navbar-dark fixed-top shadow-sm" aria-label="Navegação principal">
         <div class="container-fluid">
-            <a class="navbar-brand fw-bold" href="#">KMKZ Energy</a>
-            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
+            <a class="navbar-brand fw-bold" href="index.php"><i class="bi bi-lightning-charge-fill me-2"></i>KMKZ Energy</a>
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Alternar navegação">
                 <span class="navbar-toggler-icon"></span>
             </button>
             <div class="collapse navbar-collapse" id="navbarNav">
                 <ul class="navbar-nav ms-auto">
-                    <li class="nav-item"><a class="nav-link" href="index.php">Dashboard</a></li>
-                    <li class="nav-item"><a class="nav-link active" href="relatorio.php">Relatórios</a></li>
+                    <li class="nav-item"><a class="nav-link" href="index.php"><i class="bi bi-grid-1x2-fill me-1"></i>Dashboard</a></li>
+                    <li class="nav-item"><a class="nav-link active" href="relatorio.php" aria-current="page"><i class="bi bi-file-earmark-bar-graph-fill me-1"></i>Relatórios</a></li>
                     <li class="nav-item">
-                        <a class="nav-link" href="#" data-bs-toggle="modal" data-bs-target="#configModal">Configurações</a>
+                        <div class="theme-toggle-wrapper ms-2">
+                            <label class="theme-toggle" for="themeToggle">
+                                <input type="checkbox" id="themeToggle">
+                                <span class="theme-toggle-track">
+                                    <span class="theme-toggle-icon light"><i class="bi bi-sun-fill"></i></span>
+                                    <span class="theme-toggle-icon dark"><i class="bi bi-moon-fill"></i></span>
+                                </span>
+                            </label>
+                        </div>
                     </li>
                 </ul>
             </div>
@@ -188,320 +206,368 @@ if (isset($_GET['export_csv'])) {
     </nav>
 
     <div class="container mt-5 pt-4">
-        <header class="mb-4">
-            <h1 class="display-5 fw-semibold text-dark">Relatórios de Consumo Energético</h1>
+        <header class="mb-4 d-flex flex-column flex-md-row justify-content-between align-items-md-center">
+            <div>
+                <h1 class="display-5 fw-semibold text-dark">Relatórios de Consumo</h1>
+                <p class="lead text-muted">Análise detalhada do seu histórico energético no ano de <?php echo $year; ?>.</p>
+            </div>
+            <div class="d-flex align-items-center mt-3 mt-md-0">
+                <a href="relatorio.php?year=<?php echo $year - 1; ?>&tab=<?php echo $activeTab; ?>" class="btn btn-outline-primary btn-sm me-2" title="Ano Anterior"><i class="bi bi-arrow-left-circle"></i></a>
+                <span class="fw-semibold fs-5 me-2"><?php echo $year; ?></span>
+                <a href="relatorio.php?year=<?php echo $year + 1; ?>&tab=<?php echo $activeTab; ?>" class="btn btn-outline-primary btn-sm <?php echo $year >= date('Y') ? 'disabled' : ''; ?>" title="Próximo Ano"><i class="bi bi-arrow-right-circle"></i></a>
+            </div>
+        </header>
 
-            <div class="d-flex justify-content-between align-items-center mb-4">
-                <h2>Relatórios de Consumo</h2>
-                <div class="d-flex align-items-center">
-                    <a href="relatorio.php?year=<?php echo $year - 1; ?>&tab=<?php echo $activeTab; ?>" class="btn btn-outline-primary me-2">Ano Anterior</a>
-                    <span class="me-2"><?php echo $year; ?></span>
-                    <a href="relatorio.php?year=<?php echo $year + 1; ?>&tab=<?php echo $activeTab; ?>" class="btn btn-outline-primary <?php echo $year >= date('Y') ? 'disabled' : ''; ?>">Próximo Ano</a>
+        <ul class="nav nav-tabs nav-fill mb-4" id="reportTab" role="tablist">
+            <li class="nav-item" role="presentation">
+                <a class="nav-link <?php echo $activeTab === 'monthly' ? 'active' : ''; ?>" id="monthly-tab" href="?year=<?php echo $year; ?>&tab=monthly" role="tab" aria-controls="monthly-content" aria-selected="<?php echo $activeTab === 'monthly' ? 'true' : 'false'; ?>"><i class="bi bi-calendar-month me-1"></i>Consumo Mensal</a>
+            </li>
+            <li class="nav-item" role="presentation">
+                <a class="nav-link <?php echo $activeTab === 'weekly' ? 'active' : ''; ?>" id="weekly-tab" href="?year=<?php echo $year; ?>&tab=weekly" role="tab" aria-controls="weekly-content" aria-selected="<?php echo $activeTab === 'weekly' ? 'true' : 'false'; ?>"><i class="bi bi-calendar-week me-1"></i>Padrões Semanais</a>
+            </li>
+            <li class="nav-item" role="presentation">
+                <a class="nav-link <?php echo $activeTab === 'distribution' ? 'active' : ''; ?>" id="distribution-tab" href="?year=<?php echo $year; ?>&tab=distribution" role="tab" aria-controls="distribution-content" aria-selected="<?php echo $activeTab === 'distribution' ? 'true' : 'false'; ?>"><i class="bi bi-pie-chart-fill me-1"></i>Distribuição Diária</a>
+            </li>
+        </ul>
+
+        <div class="tab-content" id="reportTabContent">
+            <div class="tab-pane fade <?php echo $activeTab === 'monthly' ? 'show active' : ''; ?>" id="monthly-content" role="tabpanel" aria-labelledby="monthly-tab">
+                <div class="card shadow-sm border-0 mb-4">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <h5 class="card-title fw-semibold"><i class="bi bi-bar-chart-line-fill me-2"></i>Visão Geral Mensal</h5>
+                            <a href="relatorio.php?year=<?php echo $year; ?>&tab=monthly&export_csv=1" class="btn btn-sm btn-outline-success"><i class="bi bi-file-earmark-spreadsheet me-1"></i>Exportar CSV</a>
+                        </div>
+                        <p class="text-muted mb-3">Consumo total, média diária e custo estimado para cada mês de <?php echo $year; ?>.</p>
+                        <div style="height: 400px;">
+                            <canvas id="monthlyConsumptionChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="row g-4">
+                    <div class="col-md-6">
+                        <div class="card shadow-sm border-0 h-100">
+                            <div class="card-body">
+                                <h5 class="card-title fw-semibold"><i class="bi bi-graph-up me-2"></i>Média Diária (kWh)</h5>
+                                <div style="height: 300px;">
+                                    <canvas id="averageDailyChart"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="card shadow-sm border-0 h-100">
+                            <div class="card-body">
+                                <h5 class="card-title fw-semibold"><i class="bi bi-currency-dollar me-2"></i>Custo Mensal (R$)</h5>
+                                <div style="height: 300px;">
+                                    <canvas id="monthlyCostChart"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
 
-            <ul class="nav nav-tabs mb-4" id="myTab" role="tablist">
-                <li class="nav-item" role="presentation">
-                    <a class="nav-link <?php echo $activeTab === 'monthly' ? 'active' : ''; ?>" id="monthly-tab" href="?year=<?php echo $year; ?>&tab=monthly" role="tab" aria-controls="monthly" aria-selected="<?php echo $activeTab === 'monthly' ? 'true' : 'false'; ?>">Consumo Mensal</a>
-                </li>
-                <li class="nav-item" role="presentation">
-                    <a class="nav-link <?php echo $activeTab === 'weekly' ? 'active' : ''; ?>" id="weekly-tab" href="?year=<?php echo $year; ?>&tab=weekly" role="tab" aria-controls="weekly" aria-selected="<?php echo $activeTab === 'weekly' ? 'true' : 'false'; ?>">Padrões por Dia</a>
-                </li>
-                <li class="nav-item" role="presentation">
-                    <a class="nav-link <?php echo $activeTab === 'distribution' ? 'active' : ''; ?>" id="distribution-tab" href="?year=<?php echo $year; ?>&tab=distribution" role="tab" aria-controls="distribution" aria-selected="<?php echo $activeTab === 'distribution' ? 'true' : 'false'; ?>">Distribuição</a>
-                </li>
-            </ul>
-
-            <div class="tab-content" id="myTabContent">
-                <!-- Aba Consumo Mensal -->
-                <div class="tab-pane fade <?php echo $activeTab === 'monthly' ? 'show active' : ''; ?>" id="monthly" role="tabpanel" aria-labelledby="monthly-tab">
-                    <div class="card shadow-sm border-0 mb-5">
-                        <div class="card-body">
-                            <h5 class="card-title fw-semibold">Consumo Mensal</h5>
-                            <p class="text-muted mb-3">Visualização do consumo de energia ao longo dos meses do ano <?php echo $year; ?></p>
-                            <a href="relatorio.php?year=<?php echo $year; ?>&export_csv=1" class="btn btn-outline-primary">Exportar CSV</a>
-                            <div class="mt-4">
-                                <canvas id="monthlyConsumptionChart" style="max-height: 400px;"></canvas>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="row g-4 mb-5">
-                        <div class="col-md-6">
-                            <div class="card shadow-sm border-0">
-                                <div class="card-body">
-                                    <h5 class="card-title fw-semibold">Média Diária por Mês</h5>
-                                    <p class="text-muted mb-3">Consumo médio diário em cada mês</p>
-                                    <canvas id="averageDailyChart" style="max-height: 300px;"></canvas>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="col-md-6">
-                            <div class="card shadow-sm border-0">
-                                <div class="card-body">
-                                    <h5 class="card-title fw-semibold">Custo Mensal</h5>
-                                    <p class="text-muted mb-3">Custo estimado de energia por mês</p>
-                                    <canvas id="monthlyCostChart" style="max-height: 300px;"></canvas>
-                                </div>
-                            </div>
+            <div class="tab-pane fade <?php echo $activeTab === 'weekly' ? 'show active' : ''; ?>" id="weekly-content" role="tabpanel" aria-labelledby="weekly-tab">
+                <div class="card shadow-sm border-0 mb-4">
+                    <div class="card-body">
+                        <h5 class="card-title fw-semibold"><i class="bi bi-calendar-event-fill me-2"></i>Consumo Médio por Dia da Semana</h5>
+                        <p class="text-muted mb-3">Identifique os dias com maior e menor consumo médio em <?php echo $year; ?>.</p>
+                        <div style="height: 400px;">
+                            <canvas id="dayOfWeekChart"></canvas>
                         </div>
                     </div>
                 </div>
+                 <div class="card shadow-sm border-0">
+                    <div class="card-body">
+                        <h5 class="card-title fw-semibold"><i class="bi bi-lightbulb-fill me-2"></i>Insights e Dicas</h5>
+                         <p class="text-muted">Compreender os padrões semanais pode ajudar a otimizar o uso de energia.</p>
+                        <ul class="list-group list-group-flush">
+                            <li class="list-group-item"><i class="bi bi-check-circle-fill text-success me-2"></i>Identifique picos de consumo e suas possíveis causas (ex: uso intensivo de certos aparelhos).</li>
+                            <li class="list-group-item"><i class="bi bi-check-circle-fill text-success me-2"></i>Considere deslocar tarefas de alto consumo para dias de menor uso, se possível.</li>
+                            <li class="list-group-item"><i class="bi bi-check-circle-fill text-success me-2"></i>Fins de semana costumam ter perfis diferentes; observe se o seu padrão se confirma.</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
 
-                <!-- Aba Padrões por Dia da Semana -->
-                <div class="tab-pane fade <?php echo $activeTab === 'weekly' ? 'show active' : ''; ?>" id="weekly" role="tabpanel" aria-labelledby="weekly-tab">
-                    <div class="card shadow-sm border-0 mb-5">
-                        <div class="card-body">
-                            <h5 class="card-title fw-semibold">Padrões de Consumo por Dia da Semana</h5>
-                            <p class="text-muted mb-3">Análise do consumo médio por dia da semana</p>
-                            <canvas id="dayOfWeekChart" style="max-height: 400px;"></canvas>
+            <div class="tab-pane fade <?php echo $activeTab === 'distribution' ? 'show active' : ''; ?>" id="distribution-content" role="tabpanel" aria-labelledby="distribution-tab">
+                <div class="row g-4">
+                    <div class="col-md-7">
+                        <div class="card shadow-sm border-0 h-100">
+                            <div class="card-body">
+                                <h5 class="card-title fw-semibold"><i class="bi bi-pie-chart-fill me-2"></i>Distribuição do Consumo Diário (kWh)</h5>
+                                <p class="text-muted mb-3">Frequência de dias em diferentes faixas de consumo em <?php echo $year; ?>.</p>
+                                <div style="height: 350px;">
+                                    <canvas id="distributionChart"></canvas>
+                                </div>
+                            </div>
                         </div>
                     </div>
-
-                    <div class="card shadow-sm border-0">
-                        <div class="card-body">
-                            <h5 class="card-title fw-semibold">Insights sobre Padrões</h5>
-                            <p class="text-muted mb-3">Análise de padrões de consumo baseados nos dias da semana</p>
-                            <p class="mb-4">
-                                A análise dos padrões de consumo por dia da semana pode ajudar a identificar quando
-                                o uso de energia é mais elevado, permitindo otimizar comportamentos e reduzir custos.
-                            </p>
-
-                            <div class="alert alert-info" role="alert">
-                                <h6 class="alert-heading">Dicas para Reduzir o Consumo:</h6>
-                                <ul class="mb-0">
-                                    <li>Identifique os dias com maior consumo e tente encontrar causas específicas</li>
-                                    <li>Programe o uso de aparelhos de alta potência para dias/horários com tarifas reduzidas</li>
-                                    <li>Avalie a possibilidade de adotar tarifa branca se seus padrões concentram uso nos fins de semana</li>
-                                    <li>Verifique se o alto consumo em determinados dias coincide com atividades específicas</li>
+                    <div class="col-md-5">
+                        <div class="card shadow-sm border-0 h-100">
+                            <div class="card-body">
+                                <h5 class="card-title fw-semibold"><i class="bi bi-card-checklist me-2"></i>Legenda e Análise</h5>
+                                <p class="text-muted mb-3">Entenda o que cada faixa representa:</p>
+                                <ul class="list-unstyled">
+                                    <?php foreach($distributionData as $item): ?>
+                                    <li class="mb-2 d-flex align-items-center">
+                                        <span class="d-inline-block me-2" style="width: 16px; height: 16px; border-radius: 4px; background-color: <?php echo $item['color']; ?>;"></span>
+                                        <?php echo htmlspecialchars($item['name']); ?>: <strong><?php echo $item['value']; ?> dia(s)</strong>
+                                    </li>
+                                    <?php endforeach; ?>
                                 </ul>
+                                <hr>
+                                <p class="small text-muted">
+                                    Se a maioria dos dias se concentra em faixas de consumo mais altas (ex: 15+ kWh),
+                                    pode ser um indicativo para investigar aparelhos de alto consumo ou hábitos que podem ser otimizados.
+                                </p>
                             </div>
                         </div>
-                    </div>
-                </div>
-
-                <!-- Aba Distribuição de Consumo -->
-                <div class="tab-pane fade <?php echo $activeTab === 'distribution' ? 'show active' : ''; ?>" id="distribution" role="tabpanel" aria-labelledby="distribution-tab">
-                    <div class="row g-4">
-                        <div class="col-md-6">
-                            <div class="card shadow-sm border-0">
-                                <div class="card-body">
-                                    <h5 class="card-title fw-semibold">Distribuição de Consumo</h5>
-                                    <p class="text-muted mb-3">Classificação por faixas de consumo diário</p>
-                                    <canvas id="distributionChart" style="max-height: 300px;"></canvas>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="col-md-6">
-                            <div class="card shadow-sm border-0">
-                                <div class="card-body">
-                                    <h5 class="card-title fw-semibold">Análise de Distribuição</h5>
-                                    <p class="text-muted mb-3">Interpretação das faixas de consumo</p>
-                                    <p class="mb-4">
-                                        A distribuição do consumo diário nos mostra como está a variação do seu uso de energia:
-                                    </p>
-
-                                    <ul class="list-unstyled mb-4">
-                                        <li class="mb-2">
-                                            <span class="d-inline-block me-2" style="width: 12px; height: 12px; border-radius: 50%; background-color: #4ade80;"></span>
-                                            0-5 kWh: Consumo muito baixo (eficiente/ausência)
-                                        </li>
-                                        <li class="mb-2">
-                                            <span class="d-inline-block me-2" style="width: 12px; height: 12px; border-radius: 50%; background-color: #a3e635;"></span>
-                                            5-10 kWh: Consumo baixo a moderado
-                                        </li>
-                                        <li class="mb-2">
-                                            <span class="d-inline-block me-2" style="width: 12px; height: 12px; border-radius: 50%; background-color: #facc15;"></span>
-                                            10-15 kWh: Consumo médio
-                                        </li>
-                                        <li class="mb-2">
-                                            <span class="d-inline-block me-2" style="width: 12px; height: 12px; border-radius: 50%; background-color: #fb923c;"></span>
-                                            15-20 kWh: Consumo alto
-                                        </li>
-                                        <li class="mb-2">
-                                            <span class="d-inline-block me-2" style="width: 12px; height: 12px; border-radius: 50%; background-color: #f87171;"></span>
-                                            20+ kWh: Consumo muito alto (investigar causas)
-                                        </li>
-                                    </ul>
-
-                                    <div class="alert alert-warning" role="alert">
-                                        <h6 class="alert-heading">Dica de Economia:</h6>
-                                        <p class="mb-0">
-                                            Se sua distribuição mostra muitos dias com consumo acima de 15 kWh,
-                                            considere uma avaliação dos aparelhos de maior potência ou possíveis
-                                            perdas de energia na instalação.
-                                        </p>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Modal de Configurações -->
-        <div class="modal fade" id="configModal" tabindex="-1" aria-labelledby="configModalLabel" aria-hidden="true">
-            <div class="modal-dialog modal-dialog-centered">
-                <div class="modal-content">
-                    <div class="modal-header">
-                        <h5 class="modal-title fw-semibold" id="configModalLabel">Configurações</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                    </div>
-                    <div class="modal-body">
-                        <form id="configForm" method="POST" action="index.php" novalidate>
-                            <div class="mb-3">
-                                <label for="tarifa_kwh" class="form-label">Tarifa por kWh (R$)</label>
-                                <input type="number" step="0.01" class="form-control" id="tarifa_kwh" name="tarifa_kwh" 
-                                       value="<?php echo $tarifa_kwh; ?>" required aria-describedby="tarifaError">
-                                <div id="tarifaError" class="invalid-feedback"></div>
-                            </div>
-                            <div class="mb-3">
-                                <label for="orcamento_mensal" class="form-label">Orçamento Mensal (R$)</label>
-                                <input type="number" step="0.01" class="form-control" id="orcamento_mensal" name="orcamento_mensal" 
-                                       value="<?php echo isset($orcamento_mensal) ? $orcamento_mensal : 280.00; ?>" required aria-describedby="orcamentoError">
-                                <div id="orcamentoError" class="invalid-feedback"></div>
-                            </div>
-                            <button type="submit" class="btn btn-primary w-100">Salvar Configurações</button>
-                        </form>
                     </div>
                 </div>
             </div>
         </div>
     </div>
 
-    <footer class="bg-primary text-white py-4 mt-5">
-        <div class="container text-center">
-            <p>© <?php echo date('Y'); ?> Monitor de Consumo Energético. Todos os direitos reservados.</p>
+    <div class="modal fade" id="configModalRel" tabindex="-1" aria-labelledby="configModalRelLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                 <div class="modal-header">
+                    <h5 class="modal-title" id="configModalRelLabel"><i class="bi bi-sliders me-2"></i>Configurações Globais</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-muted small">As configurações de tarifa e orçamento são globais e podem ser editadas no Dashboard.</p>
+                    <form id="configFormRel" method="POST" action="index.php"> <input type="hidden" name="csrf_token" value="<?php echo function_exists('generateCsrfToken') ? generateCsrfToken() : ''; ?>">
+                        <div class="mb-3">
+                            <label for="tarifa_kwh_rel" class="form-label">Tarifa por kWh (R$)</label>
+                            <input type="text" inputmode="decimal" class="form-control" id="tarifa_kwh_rel" name="tarifa_kwh" 
+                                   value="<?php echo number_format($tarifa_kwh, 2, ',', '.'); ?>" required placeholder="Ex: 1,10">
+                        </div>
+                        <div class="mb-3">
+                            <label for="orcamento_mensal_rel" class="form-label">Orçamento Mensal (R$)</label>
+                            <input type="text" inputmode="decimal" class="form-control" id="orcamento_mensal_rel" name="orcamento_mensal" 
+                                   value="<?php echo number_format($GLOBALS['orcamento_mensal'] ?? 280.00, 2, ',', '.'); ?>" required placeholder="Ex: 280,00">
+                        </div>
+                         <div class="mb-3">
+                            <label for="meta_consumo_kwh_rel" class="form-label">Meta de Consumo Mensal (kWh) <small class="text-muted">(Opcional)</small></label>
+                            <input type="number" inputmode="numeric" class="form-control" id="meta_consumo_kwh_rel" name="meta_consumo_kwh" 
+                                   value="<?php echo isset($GLOBALS['meta_consumo_kwh_config']) && $GLOBALS['meta_consumo_kwh_config'] ? (int)$GLOBALS['meta_consumo_kwh_config'] : ''; ?>" placeholder="Ex: 250" min="0">
+                        </div>
+                        <button type="submit" class="btn btn-primary w-100"><i class="bi bi-check-lg me-2"></i>Salvar Configurações</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <footer class="mt-5 py-4 text-center">
+        <div class="container">
+            <p class="text-muted mb-0">&copy; <?php echo date('Y'); ?> KMKZ Energy. Todos os direitos reservados.</p>
         </div>
     </footer>
 
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     <script>
-        // Dados para os gráficos
-        const monthlyData = <?php echo json_encode($monthlyData); ?>;
-        const dayOfWeekData = <?php echo json_encode($dayOfWeekData); ?>;
-        const distributionData = <?php echo json_encode($distributionData); ?>;
+        // Dados para os gráficos (passados do PHP)
+        const monthlyChartData = <?php echo json_encode($monthlyData); ?>;
+        const weeklyChartData = <?php echo json_encode($dayOfWeekData); ?>;
+        const distributionChartData = <?php echo json_encode($distributionData); ?>;
+        const currentYear = <?php echo $year; ?>;
 
-        // Gráfico de Consumo Mensal
-        const monthlyConsumptionChart = new Chart(document.getElementById('monthlyConsumptionChart'), {
-            type: 'bar',
-            data: {
-                labels: ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'],
-                datasets: [{
-                    label: 'Consumo Total (kWh)',
-                    data: monthlyData.map(item => item.totalConsumption),
-                    backgroundColor: '#3b82f6'
-                }]
+        // Configurações comuns para os gráficos
+        const defaultChartOptions = {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: {
+                    position: 'top',
+                    labels: { font: { family: 'Poppins' } }
+                },
+                tooltip: {
+                    backgroundColor: '#1F2937', // gray-800
+                    titleFont: { size: 14, family: 'Poppins' },
+                    bodyFont: { size: 12, family: 'Poppins' },
+                    padding: 10,
+                    cornerRadius: 8
+                }
             },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                scales: {
-                    y: {
-                        beginAtZero: true,
-                        title: {
-                            display: true,
-                            text: 'kWh'
-                        }
+            scales: {
+                x: {
+                    grid: { display: false },
+                    ticks: { font: { family: 'Poppins', size: 11 } }
+                },
+                y: {
+                    beginAtZero: true,
+                    grid: { color: '#E5E7EB' }, // gray-200
+                    ticks: { font: { family: 'Poppins', size: 11 } }
+                }
+            }
+        };
+        
+        document.addEventListener('DOMContentLoaded', function() {
+            // --- Configuração do Tema (Claro/Escuro) ---
+            const initTheme = () => {
+                // Verificar preferência salva no localStorage
+                const savedTheme = localStorage.getItem('theme');
+                // Verificar preferência do sistema
+                const prefersDarkScheme = window.matchMedia('(prefers-color-scheme: dark)');
+                
+                // Aplicar tema baseado na preferência salva ou do sistema
+                if (savedTheme === 'dark' || (!savedTheme && prefersDarkScheme.matches)) {
+                    document.documentElement.setAttribute('data-theme', 'dark');
+                    if (document.getElementById('themeToggle')) {
+                        document.getElementById('themeToggle').checked = true;
+                    }
+                } else {
+                    document.documentElement.setAttribute('data-theme', 'light');
+                    if (document.getElementById('themeToggle')) {
+                        document.getElementById('themeToggle').checked = false;
                     }
                 }
+            };
+            
+            // Inicializar tema
+            initTheme();
+            
+            // Adicionar listener para o toggle de tema
+            const themeToggle = document.getElementById('themeToggle');
+            if (themeToggle) {
+                themeToggle.addEventListener('change', function() {
+                    if (this.checked) {
+                        document.documentElement.setAttribute('data-theme', 'dark');
+                        localStorage.setItem('theme', 'dark');
+                    } else {
+                        document.documentElement.setAttribute('data-theme', 'light');
+                        localStorage.setItem('theme', 'light');
+                    }
+                });
             }
         });
 
-        // Gráfico de Média Diária por Mês
-        const averageDailyChart = new Chart(document.getElementById('averageDailyChart'), {
-            type: 'line',
-            data: {
-                labels: ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'],
-                datasets: [{
-                    label: 'Média Diária (kWh)',
-                    data: monthlyData.map(item => item.averageDaily),
-                    borderColor: '#3b82f6',
-                    fill: false
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                scales: {
-                    y: {
-                        beginAtZero: true
-                    }
-                }
-            }
-        });
+        // Gráfico de Consumo Mensal (Barras)
+        const monthlyCtx = document.getElementById('monthlyConsumptionChart')?.getContext('2d');
+        if (monthlyCtx) {
+            new Chart(monthlyCtx, {
+                type: 'bar',
+                data: {
+                    labels: monthlyChartData.map(item => item.monthName),
+                    datasets: [{
+                        label: `Consumo Total (kWh) - ${currentYear}`,
+                        data: monthlyChartData.map(item => item.totalConsumption),
+                        backgroundColor: 'rgba(59, 130, 246, 0.7)', // primary-color with alpha
+                        borderColor: 'rgba(59, 130, 246, 1)',
+                        borderWidth: 1,
+                        borderRadius: 4,
+                        hoverBackgroundColor: 'rgba(37, 99, 235, 0.8)' // primary-dark-color
+                    }]
+                },
+                options: defaultChartOptions
+            });
+        }
 
-        // Gráfico de Custo Mensal
-        const monthlyCostChart = new Chart(document.getElementById('monthlyCostChart'), {
-            type: 'bar',
-            data: {
-                labels: ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'],
-                datasets: [{
-                    label: 'Custo (R$)',
-                    data: monthlyData.map(item => item.totalCost),
-                    backgroundColor: '#3b82f6'
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                scales: {
-                    y: {
-                        beginAtZero: true
-                    }
-                }
-            }
-        });
+        // Gráfico de Média Diária por Mês (Linha)
+        const avgDailyCtx = document.getElementById('averageDailyChart')?.getContext('2d');
+        if (avgDailyCtx) {
+            new Chart(avgDailyCtx, {
+                type: 'line',
+                data: {
+                    labels: monthlyChartData.map(item => item.monthName),
+                    datasets: [{
+                        label: `Média Diária (kWh) - ${currentYear}`,
+                        data: monthlyChartData.map(item => item.averageDaily.toFixed(1)),
+                        borderColor: '#10B981', // secondary-color
+                        backgroundColor: 'rgba(16, 185, 129, 0.1)',
+                        fill: true,
+                        tension: 0.3,
+                        pointRadius: 4,
+                        pointHoverRadius: 6
+                    }]
+                },
+                options: defaultChartOptions
+            });
+        }
+        
+        // Gráfico de Custo Mensal (Barras)
+        const costCtx = document.getElementById('monthlyCostChart')?.getContext('2d');
+        if (costCtx) {
+             new Chart(costCtx, {
+                type: 'bar',
+                data: {
+                    labels: monthlyChartData.map(item => item.monthName),
+                    datasets: [{
+                        label: `Custo Estimado (R$) - ${currentYear}`,
+                        data: monthlyChartData.map(item => item.totalCost.toFixed(2)),
+                        backgroundColor: 'rgba(245, 158, 11, 0.7)', // accent-color (amber-500) with alpha
+                        borderColor: 'rgba(245, 158, 11, 1)',
+                        borderWidth: 1,
+                        borderRadius: 4,
+                        hoverBackgroundColor: 'rgba(217, 119, 6, 0.8)' // amber-600
+                    }]
+                },
+                options: defaultChartOptions
+            });
+        }
 
-        // Gráfico de Padrões por Dia da Semana
-        const dayOfWeekChart = new Chart(document.getElementById('dayOfWeekChart'), {
-            type: 'bar',
-            data: {
-                labels: dayOfWeekData.map(item => item.dayName),
-                datasets: [{
-                    label: 'Consumo Médio (kWh)',
-                    data: dayOfWeekData.map(item => item.consumption),
-                    backgroundColor: '#3b82f6'
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                scales: {
-                    y: {
-                        beginAtZero: true,
-                        title: {
-                            display: true,
-                            text: 'kWh'
-                        }
-                    }
+        // Gráfico de Padrões por Dia da Semana (Barras)
+        const dayOfWeekCtx = document.getElementById('dayOfWeekChart')?.getContext('2d');
+        if (dayOfWeekCtx) {
+            new Chart(dayOfWeekCtx, {
+                type: 'bar',
+                data: {
+                    labels: weeklyChartData.map(item => item.dayName),
+                    datasets: [{
+                        label: `Consumo Médio (kWh) - ${currentYear}`,
+                        data: weeklyChartData.map(item => item.averageConsumption.toFixed(1)),
+                        backgroundColor: weeklyChartData.map((_, index) => index % 2 === 0 ? 'rgba(59, 130, 246, 0.7)' : 'rgba(96, 165, 250, 0.7)'), // Alternating blues
+                        borderColor: '#2563EB',
+                        borderWidth: 1,
+                        borderRadius: 4
+                    }]
+                },
+                options: defaultChartOptions
+            });
+        }
+        
+        // Gráfico de Distribuição de Consumo (Pizza/Doughnut)
+        const distributionCtx = document.getElementById('distributionChart')?.getContext('2d');
+        if (distributionCtx) {
+            new Chart(distributionCtx, {
+                type: 'doughnut', // ou 'pie'
+                data: {
+                    labels: distributionChartData.map(item => item.name),
+                    datasets: [{
+                        label: `Distribuição de Dias por Consumo - ${currentYear}`,
+                        data: distributionChartData.map(item => item.value),
+                        backgroundColor: distributionChartData.map(item => item.color),
+                        hoverOffset: 8,
+                        borderWidth: 2,
+                        borderColor: '#FFFFFF' // white
+                    }]
+                },
+                options: { // Specific options for doughnut chart
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            position: 'bottom',
+                            labels: { font: { family: 'Poppins', size: 11 }, padding:15 }
+                        },
+                        tooltip: defaultChartOptions.plugins.tooltip
+                    },
+                    cutout: '50%' // For doughnut, remove or set to 0 for pie
                 }
-            }
-        });
+            });
+        }
 
-        // Gráfico de Distribuição de Consumo
-        const distributionChart = new Chart(document.getElementById('distributionChart'), {
-            type: 'pie',
-            data: {
-                labels: distributionData.map(item => item.name),
-                datasets: [{
-                    label: 'Distribuição',
-                    data: distributionData.map(item => item.value),
-                    backgroundColor: distributionData.map(item => item.color)
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: {
-                    legend: {
-                        position: 'bottom'
-                    }
-                }
-            }
-        });
+        // Ativar tooltips do Bootstrap (se houver elementos com data-bs-toggle="tooltip")
+        var tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'))
+        var tooltipList = tooltipTriggerList.map(function (tooltipTriggerEl) {
+            return new bootstrap.Tooltip(tooltipTriggerEl)
+        })
+
     </script>
 </body>
 </html>
