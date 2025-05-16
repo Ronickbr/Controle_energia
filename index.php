@@ -105,7 +105,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['leitura_atual'], $_PO
             $leitura_atual_int = (int)$leitura_atual_input;
 
             // Validação contra leitura anterior
-            $stmt_check = $pdo->prepare("SELECT leitura_kwh, data_leitura, nota FROM leituras ORDER BY data_leitura DESC, id DESC LIMIT 1");
+            $stmt_check = $pdo->prepare("
+                SELECT l.leitura_kwh, l.data_leitura, n.nota 
+                FROM leituras l 
+                LEFT JOIN notas n ON n.leitura_id = l.id 
+                ORDER BY l.data_leitura DESC, l.id DESC 
+                LIMIT 1
+            ");
             $stmt_check->execute();
             $ultima_leitura_db = $stmt_check->fetch(PDO::FETCH_ASSOC);
             
